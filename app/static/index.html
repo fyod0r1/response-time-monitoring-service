@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Контроль времени ответа клиентам" />
+    <title>Response Pulse — контроль SLA</title>
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22><circle cx=%2216%22 cy=%2216%22 r=%2214%22 fill=%22%230d7469%22/><path d=%22M9 17h4l2-7 3 13 2-6h3%22 fill=%22none%22 stroke=%22white%22 stroke-width=%222%22/></svg>" />
+    <link rel="stylesheet" href="/static/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <header class="hero">
+        <div>
+          <p class="eyebrow">Operations desk</p>
+          <h1>Response Pulse</h1>
+          <p class="subtitle">Обращения, которым нужен ответ прямо сейчас</p>
+        </div>
+        <div class="sync" aria-live="polite">
+          <span class="sync-dot"></span>
+          <span id="sync-label">Обновление…</span>
+        </div>
+      </header>
+
+      <section class="metrics" aria-label="Показатели за последние 24 часа">
+        <article class="metric-card">
+          <span>Создано</span><strong id="metric-created">—</strong><small>за 24 часа</small>
+        </article>
+        <article class="metric-card">
+          <span>Получили ответ</span><strong id="metric-answered">—</strong><small>за 24 часа</small>
+        </article>
+        <article class="metric-card danger-card">
+          <span>Просрочено</span><strong id="metric-overdue">—</strong><small>переходов в overdue</small>
+        </article>
+        <article class="metric-card">
+          <span>Медиана ответа</span><strong id="metric-median">—</strong><small>по отвеченным</small>
+        </article>
+      </section>
+
+      <section class="tickets-panel">
+        <div class="panel-header">
+          <div>
+            <p class="eyebrow">Live queue</p>
+            <h2>Открытые обращения <span id="ticket-count" class="count">0</span></h2>
+          </div>
+          <label class="filter">
+            <span>Направление</span>
+            <select id="direction-filter">
+              <option value="">Все направления</option>
+            </select>
+          </label>
+        </div>
+        <div id="error-banner" class="error-banner" role="alert" hidden></div>
+        <div id="ticket-list" class="ticket-list" aria-live="polite"></div>
+        <div id="empty-state" class="empty-state" hidden>
+          <span>✓</span>
+          <h3>Очередь под контролем</h3>
+          <p>Открытых обращений по выбранному направлению нет.</p>
+        </div>
+      </section>
+    </main>
+    <script src="/static/app.js" type="module"></script>
+  </body>
+</html>

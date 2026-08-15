@@ -1,0 +1,106 @@
+# Response Time Monitoring Service
+
+Сервис принимает события CRM/чата, показывает очередь открытых обращений и SLA, считает метрики и формирует уведомления через transactional outbox. API и worker запускаются отдельно, данные хранятся в PostgreSQL, схема управляется Alembic.
+
+## Быстрый запуск
+
+```bash
+docker compose up --build
+```
+
+После healthcheck доступны dashboard на <http://localhost:8000/>, OpenAPI на <http://localhost:8000/docs> и `GET /health`. Остановка с удалением локальных данных:
+
+```bash
+docker compose down --volumes
+```
+
+## API и гарантии
+
+| Метод | Назначение |
+| --- | --- |
+| `POST /api/events` | Атомарно принимает `customer_message` или `employee_response` |
+| `GET /api/tickets?direction=...&limit=...` | Открытые обращения от старых к новым; `total` — полное число до `limit` |
+| `GET /api/directions` | Отсортированные уникальные направления открытых обращений |
+| `GET /api/metrics?from=...&to=...` | Метрики за полуоткрытый UTC-период `[from, to)` |
+| `GET /health` | Проверка приложения и реальный запрос к БД |
+
+Пример клиентского сообщения:
+
+```json
+{
+  "external_id": "crm-event-1001",
+  "event_type": "customer_message",
+  "ticket_id": "ticket-501",
+  "occurred_at": "2026-08-16T09:00:00Z",
+  "customer_id": "customer-42",
+  "channel": "crm-chat",
+  "direction": "support",
+  "text": "Подскажите статус заказа"
+}
+```
+
+Пример ответа сотрудника:
+
+```json
+{
+  "external_id": "crm-event-1002",
+  "event_type": "employee_response",
+  "ticket_id": "ticket-501",
+  "occurred_at": "2026-08-16T09:01:15Z",
+  "employee_id": "employee-7"
+}
+```
+
+Идентичный повтор `external_id` возвращает `202` с `duplicate: true`. Тот же `external_id` с другим payload или `ticket_id` возвращает `409`, как и ответ с `occurred_at < ticket.opened_at`; транзакция при конфликте откатывается. Первый корректный ответ закрывает ticket, последующие ответы не меняют `first_response_seconds`.
+
+Идентификаторы, `channel` и `direction` очищаются от внешних пробелов и не могут состоять только из пробелов. Текст сообщения сохраняется без изменения. Timestamp без timezone трактуется как UTC, timestamp с offset нормализуется в UTC.
+
+SLA-пороги строгие согласно формулировке «более 60/180 секунд»: ровно на 60-й секунде ticket ещё normal, ровно на 180-й — warning. Если scan впервые видит уже просроченный ticket, warning и overdue создаются одной транзакцией вместе с двумя outbox-записями. Если поздний ответ закрывает ticket до scan, обработчик ответа атомарно создаёт пропущенные переходы и outbox. Такие уведомления имеют `detected_on_close: true`; обычные scan-уведомления — `false`. `FOR UPDATE SKIP LOCKED` и блокировка ticket не допускают дублей при гонке scan с ответом.
+
+Outbox доставляется at-least-once. Стабильный `outbox_id` служит idempotency key; локальный адаптер подавляет повтор unique constraint. Ошибки получают backoff `1/2/4…`, исчерпанные записи переходят в `dead`, stale claims переоткрываются, а cancellation освобождает текущий batch. API и worker работают отдельными процессами, а адаптер использует кооперативный async I/O: ожидание внешней отправки не занимает event loop API и не удерживает транзакцию HTTP-запроса.
+
+## Dashboard
+
+Frontend — ES-модуль с экспортируемыми функциями рендера. Каждый refresh отменяет предыдущий через `AbortController`; отменённый или устаревший запрос не меняет DOM и не показывает ошибку. Tickets, metrics и directions обновляются одновременно, выбранное направление сохраняется. Внешний текст экранируется, неизвестный SLA получает fallback `Unknown`.
+
+## Локальная разработка и тесты
+
+Python 3.11+ и Node.js:
+
+```bash
+python -m venv .venv
+.venv/Scripts/pip install -e ".[dev]"
+npm install
+```
+
+Команды контуров:
+
+```bash
+pytest -m "not postgres and not performance"  # 40 быстрых backend-тестов, branch gate 92%
+pytest -m postgres --cov-fail-under=0         # Testcontainers PostgreSQL + migrations/concurrency
+pytest -m performance --cov-fail-under=0      # ingestion/query-plan smoke, нулевая error rate
+npm run test:unit                             # Vitest/jsdom с coverage gates
+npm run test:e2e                              # Compose + Playwright + Axe, всегда down --volumes
+python scripts/run_all_tests.py               # все контуры последовательно
+ruff check app tests scripts
+mypy app
+```
+
+Перед первым E2E-прогоном установите браузеры: `npx playwright install chromium firefox webkit`.
+
+Последний локальный результат (2026-08-16):
+
+- backend fast: 43 passed, 96.29% combined line/branch coverage при работающем пороге 92%;
+- PostgreSQL 17: 8 passed — concurrency, late-response recovery, slow adapter, migrations и schema inspection;
+- performance: 250 успешных inserts и индексный `EXPLAIN`, без hardware-dependent throughput-порога;
+- frontend: 8 passed; 98.43% statements/lines, 100% functions, 86.48% branches;
+- E2E: 10 passed в Chromium/Firefox/WebKit, включая business API flows, Axe, mobile overflow, XSS, recovery и настоящий polling;
+- Ruff и mypy: passed.
+
+## Ограничения
+
+- Модель хранит одно клиентское сообщение и только время первого ответа, а не полную переписку.
+- Доставка at-least-once требует, чтобы внешний messenger принимал `outbox_id` как idempotency key.
+- Медиана считается в приложении; для больших периодов разумнее `percentile_cont` или аналитическое хранилище.
+- Авторизация и tenant isolation не входят в исходный scope.
+- Performance suite по умолчанию информационная: абсолютные пороги зависят от машины.
