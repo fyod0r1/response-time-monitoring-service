@@ -6,7 +6,6 @@ from typing import Any, Protocol
 import structlog
 from sqlalchemy import select, update
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain import OutboxStatus, utc_now
@@ -41,21 +40,11 @@ class DatabaseNotificationAdapter:
             "delivered_at": now,
         }
         async with self.session_factory() as session, session.begin():
-            dialect = session.bind.dialect.name if session.bind is not None else ""
-            if dialect == "postgresql":
-                await session.execute(
-                    postgresql_insert(NotificationDelivery)
-                    .values(**values)
-                    .on_conflict_do_nothing(index_elements=[NotificationDelivery.outbox_id])
-                )
-            elif dialect == "sqlite":
-                await session.execute(
-                    sqlite_insert(NotificationDelivery)
-                    .values(**values)
-                    .on_conflict_do_nothing(index_elements=[NotificationDelivery.outbox_id])
-                )
-            else:
-                raise RuntimeError(f"Unsupported database dialect: {dialect}")
+            await session.execute(
+                postgresql_insert(NotificationDelivery)
+                .values(**values)
+                .on_conflict_do_nothing(index_elements=[NotificationDelivery.outbox_id])
+            )
         logger.info(
             "notification_delivered",
             outbox_id=message.outbox_id,

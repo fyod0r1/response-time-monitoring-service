@@ -1,0 +1,70 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: response_load_test
+      POSTGRES_USER: load_test
+      POSTGRES_PASSWORD: load_test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U load_test -d response_load_test"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    volumes:
+      - load_postgres_data:/var/lib/postgresql/data
+
+  api:
+    build: .
+    environment: &load-environment
+      DATABASE_URL: postgresql+asyncpg://load_test:load_test@postgres:5432/response_load_test
+      ENVIRONMENT: load-test
+      WARNING_THRESHOLD_SECONDS: 3600
+      OVERDUE_THRESHOLD_SECONDS: 7200
+      SLA_SCAN_INTERVAL_SECONDS: 2
+      OUTBOX_POLL_INTERVAL_SECONDS: 0.5
+      OUTBOX_RETRY_BASE_SECONDS: 1
+      OUTBOX_MAX_ATTEMPTS: 5
+      OUTBOX_LOCK_TIMEOUT_SECONDS: 60
+      WORKER_BATCH_SIZE: 100
+      LOG_LEVEL: WARNING
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 30
+
+  worker:
+    build: .
+    environment: *load-environment
+    command: ["python", "-m", "app.worker"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  seed:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+asyncpg://load_test:load_test@postgres:5432/response_load_test
+      LOAD_SEED_COUNT: ${LOAD_SEED_COUNT:-50000}
+    command: ["python", "scripts/seed_load_database.py"]
+    depends_on:
+      api:
+        condition: service_healthy
+
+  k6:
+    image: grafana/k6:0.57.0
+    environment:
+      BASE_URL: http://api:8000
+    volumes:
+      - ./load-tests:/scripts:ro
+      - ${LOAD_RESULTS_DIR:-./test-results/load}:/results
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  load_postgres_data:

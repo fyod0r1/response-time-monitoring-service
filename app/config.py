@@ -3,6 +3,7 @@ from typing import Literal
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
 
 
 class Settings(BaseSettings):
@@ -29,6 +30,17 @@ class Settings(BaseSettings):
     @classmethod
     def normalize_log_level(cls, value: str) -> str:
         return value.upper()
+
+    @field_validator("database_url")
+    @classmethod
+    def validate_database_url(cls, value: str) -> str:
+        try:
+            driver = make_url(value).drivername
+        except Exception as exc:
+            raise ValueError("DATABASE_URL must be a valid SQLAlchemy URL") from exc
+        if driver != "postgresql+asyncpg":
+            raise ValueError("DATABASE_URL must use the postgresql+asyncpg driver")
+        return value
 
     @model_validator(mode="after")
     def validate_thresholds(self) -> "Settings":

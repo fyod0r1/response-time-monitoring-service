@@ -3,7 +3,6 @@ from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgresql_insert
-from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,22 +34,12 @@ class EventResult:
 
 
 def _event_insert(session: AsyncSession, values: dict[str, object]) -> Any:
-    dialect = session.bind.dialect.name if session.bind is not None else ""
-    if dialect == "postgresql":
-        return (
-            postgresql_insert(InboundEvent)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=[InboundEvent.external_id])
-            .returning(InboundEvent.id)
-        )
-    if dialect == "sqlite":
-        return (
-            sqlite_insert(InboundEvent)
-            .values(**values)
-            .on_conflict_do_nothing(index_elements=[InboundEvent.external_id])
-            .returning(InboundEvent.id)
-        )
-    raise RuntimeError(f"Unsupported database dialect: {dialect}")
+    return (
+        postgresql_insert(InboundEvent)
+        .values(**values)
+        .on_conflict_do_nothing(index_elements=[InboundEvent.external_id])
+        .returning(InboundEvent.id)
+    )
 
 
 class EventService:

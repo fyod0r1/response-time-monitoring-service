@@ -9,6 +9,8 @@ from app.api.routes import resolve_metrics_period
 from app.models import InboundEvent, Ticket
 from tests.factories import customer_event, employee_event
 
+pytestmark = pytest.mark.postgres
+
 
 @pytest.mark.parametrize(
     ("field", "value"),

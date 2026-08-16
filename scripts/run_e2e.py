@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -25,8 +26,16 @@ def wait_for_health(url: str, timeout: float = 120) -> None:
     raise TimeoutError(f"E2E API did not become healthy within {timeout:g}s")
 
 
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
 def main() -> int:
     project = f"response-pulse-e2e-{uuid.uuid4().hex[:8]}"
+    api_port = find_free_port()
+    base_url = f"http://127.0.0.1:{api_port}"
     compose = ("docker", "compose", "-p", project)
     environment = os.environ.copy()
     environment.update({
@@ -34,10 +43,12 @@ def main() -> int:
         "OVERDUE_THRESHOLD_SECONDS": "180",
         "SLA_SCAN_INTERVAL_SECONDS": "1",
         "OUTBOX_POLL_INTERVAL_SECONDS": "0.2",
+        "API_PORT": str(api_port),
+        "E2E_BASE_URL": base_url,
     })
     try:
         run(*compose, "up", "--build", "--detach", "--wait", env=environment)
-        wait_for_health("http://127.0.0.1:8000/health")
+        wait_for_health(f"{base_url}/health")
         npx = shutil.which("npx")
         if npx is None:
             raise RuntimeError("npx is required for Playwright E2E tests")

@@ -2,6 +2,7 @@ import asyncio
 import time
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -13,6 +14,8 @@ from app.services.faults import FailurePoint
 from app.services.outbox import NotificationMessage, OutboxProcessor
 from app.services.sla import SLAService
 from tests.factories import customer_event, fail_at
+
+pytestmark = pytest.mark.postgres
 
 
 class SlowNotificationAdapter:

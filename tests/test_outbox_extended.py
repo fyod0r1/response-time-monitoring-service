@@ -13,6 +13,8 @@ from app.services.outbox import DatabaseNotificationAdapter, NotificationMessage
 from app.services.sla import SLAService
 from tests.factories import customer_event
 
+pytestmark = pytest.mark.postgres
+
 
 async def make_outbox(
     client: AsyncClient,
