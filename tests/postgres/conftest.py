@@ -12,8 +12,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 # fixture owns the container context and therefore still performs deterministic cleanup.
 os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
 
-from testcontainers.community.postgres import PostgresContainer  # noqa: E402
-
 from app.config import Settings
 from app.db import create_engine, create_session_factory
 from app.main import create_app
@@ -21,6 +19,8 @@ from app.main import create_app
 
 @pytest.fixture(scope="session")
 def pg_url() -> Iterator[str]:
+    from testcontainers.community.postgres import PostgresContainer
+
     with PostgresContainer(
         "postgres:17-alpine", username="test", password="test", dbname="response_test"
     ) as postgres:

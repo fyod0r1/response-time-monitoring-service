@@ -1,65 +1,79 @@
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
 
-from app.domain import EventType, SLAStatus, ensure_utc, utc_now
+from app.domain import EventOutcome, EventType, SLAStatus, ensure_utc
 
 
-class InboundEventRequest(BaseModel):
+class InboundEventBase(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     external_id: str = Field(min_length=1, max_length=128)
-    event_type: EventType
     ticket_id: str = Field(min_length=1, max_length=128)
-    occurred_at: datetime = Field(default_factory=utc_now)
-    customer_id: str | None = Field(default=None, min_length=1, max_length=128)
-    employee_id: str | None = Field(default=None, min_length=1, max_length=128)
-    channel: str | None = Field(default=None, min_length=1, max_length=64)
-    direction: str | None = Field(default=None, min_length=1, max_length=128)
-    text: str | None = Field(default=None, min_length=1, max_length=10_000)
+    occurred_at: datetime
 
     @field_validator(
         "external_id",
         "ticket_id",
-        "customer_id",
-        "employee_id",
-        "channel",
-        "direction",
         mode="before",
     )
     @classmethod
-    def strip_identifiers(cls, value: str | None) -> str | None:
-        # Message text is intentionally excluded: it is user content, not an identifier.
-        return value.strip() if value is not None else None
+    def strip_identifiers(cls, value: str) -> str:
+        return value.strip()
 
-    @model_validator(mode="after")
-    def validate_event_fields(self) -> "InboundEventRequest":
-        self.occurred_at = ensure_utc(self.occurred_at)
-        if self.event_type is EventType.CUSTOMER_MESSAGE:
-            required = {
-                "customer_id": self.customer_id,
-                "channel": self.channel,
-                "direction": self.direction,
-                "text": self.text,
-            }
-            missing = [name for name, value in required.items() if value is None]
-            if missing:
-                raise ValueError(f"customer_message requires fields: {', '.join(sorted(missing))}")
-        elif self.employee_id is None:
-            raise ValueError("employee_response requires field: employee_id")
-        return self
+    @field_validator("occurred_at")
+    @classmethod
+    def normalize_occurred_at(cls, value: datetime) -> datetime:
+        return ensure_utc(value)
+
+
+class CustomerMessageEvent(InboundEventBase):
+    event_type: Literal[EventType.CUSTOMER_MESSAGE]
+    customer_id: str = Field(min_length=1, max_length=128)
+    channel: str = Field(min_length=1, max_length=64)
+    direction: str = Field(min_length=1, max_length=128)
+    text: str = Field(min_length=1, max_length=10_000)
+
+    @field_validator("customer_id", "channel", "direction", mode="before")
+    @classmethod
+    def strip_customer_identifiers(cls, value: str) -> str:
+        # Message text is intentionally excluded: it is user content, not an identifier.
+        return value.strip()
+
+
+class EmployeeResponseEvent(InboundEventBase):
+    event_type: Literal[EventType.EMPLOYEE_RESPONSE]
+    employee_id: str = Field(min_length=1, max_length=128)
+
+    @field_validator("employee_id", mode="before")
+    @classmethod
+    def strip_employee_id(cls, value: str) -> str:
+        return value.strip()
+
+
+InboundEventRequest = Annotated[
+    CustomerMessageEvent | EmployeeResponseEvent,
+    Field(discriminator="event_type"),
+]
+INBOUND_EVENT_ADAPTER: TypeAdapter[InboundEventRequest] = TypeAdapter(InboundEventRequest)
+
+
+def parse_inbound_event(value: object) -> InboundEventRequest:
+    return INBOUND_EVENT_ADAPTER.validate_python(value)
 
 
 class EventAcceptedResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
     external_id: str
     ticket_id: str
     duplicate: bool
-    outcome: Literal["created", "closed", "already_closed", "duplicate"]
+    outcome: EventOutcome
 
 
 class TicketResponse(BaseModel):
-    external_id: str
+    source_ticket_id: str
     customer_id: str
     channel: str
     direction: str

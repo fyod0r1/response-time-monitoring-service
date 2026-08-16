@@ -14,6 +14,7 @@ from app.api.routes import router
 from app.config import Settings, get_settings
 from app.db import create_engine, create_session_factory
 from app.logging import configure_logging
+from app.resources import AppResources
 
 logger = structlog.get_logger()
 STATIC_DIR = Path(__file__).parent / "static"
@@ -23,6 +24,11 @@ def create_app(settings: Settings | None = None, engine: AsyncEngine | None = No
     app_settings = settings or get_settings()
     configure_logging(app_settings.log_level)
     app_engine = engine or create_engine(app_settings.database_url)
+    resources = AppResources(
+        settings=app_settings,
+        engine=app_engine,
+        session_factory=create_session_factory(app_engine),
+    )
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
@@ -30,7 +36,7 @@ def create_app(settings: Settings | None = None, engine: AsyncEngine | None = No
         try:
             yield
         finally:
-            await app_engine.dispose()
+            await resources.engine.dispose()
             logger.info("api_stopped")
 
     application = FastAPI(
@@ -39,9 +45,7 @@ def create_app(settings: Settings | None = None, engine: AsyncEngine | None = No
         lifespan=lifespan,
         responses={500: {"description": "Internal server error"}},
     )
-    application.state.settings = app_settings
-    application.state.engine = app_engine
-    application.state.session_factory = create_session_factory(app_engine)
+    application.state.resources = resources
     application.include_router(router)
     application.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 

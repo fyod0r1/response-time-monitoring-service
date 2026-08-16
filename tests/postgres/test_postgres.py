@@ -18,15 +18,16 @@ from app.models import (
     SLATransition,
     Ticket,
 )
-from app.schemas import InboundEventRequest
+from app.schemas import parse_inbound_event
 from app.services.events import EventService, TicketConflictError
+from app.services.faults import FailurePoint
 from app.services.outbox import (
     DatabaseNotificationAdapter,
     NotificationMessage,
     OutboxProcessor,
 )
 from app.services.sla import SLAService
-from tests.factories import customer_event, employee_event
+from tests.factories import customer_event, employee_event, fail_at
 
 pytestmark = pytest.mark.postgres
 
@@ -34,7 +35,7 @@ pytestmark = pytest.mark.postgres
 async def process(factory: async_sessionmaker[AsyncSession], payload: dict[str, object]):
     async with factory() as session:
         return await EventService(warning_seconds=60, overdue_seconds=180).process(
-            session, InboundEventRequest.model_validate(payload)
+            session, parse_inbound_event(payload)
         )
 
 
@@ -52,16 +53,21 @@ async def test_twenty_identical_events_are_idempotent_on_postgres(
 async def test_event_and_ticket_roll_back_and_recover_on_postgres(
     pg_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    payload = InboundEventRequest.model_validate(customer_event(occurred_at=datetime.now(UTC)))
-    service = EventService(warning_seconds=60, overdue_seconds=180)
+    payload = parse_inbound_event(customer_event(occurred_at=datetime.now(UTC)))
+    failing_service = EventService(
+        warning_seconds=60,
+        overdue_seconds=180,
+        fault_injector=fail_at(FailurePoint.AFTER_EVENT_INSERT),
+    )
     async with pg_session_factory() as session:
         with pytest.raises(RuntimeError, match="Injected failure"):
-            await service.process(session, payload, fail_after_event_insert=True)
+            await failing_service.process(session, payload)
     async with pg_session_factory() as session:
         assert await session.scalar(select(func.count(InboundEvent.id))) == 0
         assert await session.scalar(select(func.count(Ticket.id))) == 0
 
     async with pg_session_factory() as session:
+        service = EventService(warning_seconds=60, overdue_seconds=180)
         assert (await service.process(session, payload)).outcome == "created"
     async with pg_session_factory() as session:
         assert await session.scalar(select(func.count(InboundEvent.id))) == 1
@@ -156,13 +162,18 @@ async def test_late_response_rolls_back_on_failure_and_recovers_on_redelivery(
 ) -> None:
     opened = datetime.now(UTC) - timedelta(seconds=200)
     await process(pg_session_factory, customer_event(occurred_at=opened))
-    payload = InboundEventRequest.model_validate(
+    payload = parse_inbound_event(
         employee_event(occurred_at=opened + timedelta(seconds=200))
     )
     service = EventService(warning_seconds=60, overdue_seconds=180)
+    failing_service = EventService(
+        warning_seconds=60,
+        overdue_seconds=180,
+        fault_injector=fail_at(FailurePoint.AFTER_SLA_TRANSITION),
+    )
     async with pg_session_factory() as session:
         with pytest.raises(RuntimeError, match="Injected failure"):
-            await service.process(session, payload, fail_after_sla_transition=True)
+            await failing_service.process(session, payload)
     async with pg_session_factory() as session:
         assert await session.scalar(select(func.count(InboundEvent.id))) == 1
         assert await session.scalar(select(func.count(SLATransition.id))) == 0
@@ -224,6 +235,13 @@ async def test_expected_constraints_and_indexes_exist(pg_engine: AsyncEngine) ->
     def inspect_schema(connection):
         schema = inspect(connection)
         return {
+            "inbound_columns": {
+                item["name"] for item in schema.get_columns("inbound_events")
+            },
+            "ticket_columns": {item["name"] for item in schema.get_columns("tickets")},
+            "ticket_unique": {
+                item["name"] for item in schema.get_unique_constraints("tickets")
+            },
             "ticket_indexes": {item["name"] for item in schema.get_indexes("tickets")},
             "outbox_unique": {
                 item["name"] for item in schema.get_unique_constraints("outbox_notifications")
@@ -232,5 +250,10 @@ async def test_expected_constraints_and_indexes_exist(pg_engine: AsyncEngine) ->
 
     async with pg_engine.connect() as connection:
         values = await connection.run_sync(inspect_schema)
+    assert "source_ticket_id" in values["inbound_columns"]
+    assert "ticket_external_id" not in values["inbound_columns"]
+    assert "source_ticket_id" in values["ticket_columns"]
+    assert "external_id" not in values["ticket_columns"]
+    assert "uq_tickets_source_ticket_id" in values["ticket_unique"]
     assert "ix_tickets_open_direction" in values["ticket_indexes"]
     assert "uq_outbox_ticket_threshold" in values["outbox_unique"]

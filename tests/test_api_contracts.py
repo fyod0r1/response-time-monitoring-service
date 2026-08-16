@@ -5,6 +5,7 @@ from httpx import AsyncClient
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.api.routes import resolve_metrics_period
 from app.models import InboundEvent, Ticket
 from tests.factories import customer_event, employee_event
 
@@ -37,12 +38,45 @@ async def test_validation_rejects_extra_enum_missing_and_malformed_json(
     missing = customer_event(occurred_at=now)
     del missing["text"]
     cases.append(missing)
+    missing_time = customer_event(occurred_at=now)
+    del missing_time["occurred_at"]
+    cases.append(missing_time)
+    customer_with_employee = customer_event(occurred_at=now)
+    customer_with_employee["employee_id"] = "employee-7"
+    cases.append(customer_with_employee)
+    response_with_customer = employee_event(occurred_at=now)
+    response_with_customer["customer_id"] = "customer-42"
+    cases.append(response_with_customer)
     for payload in cases:
         assert (await client.post("/api/events", json=payload)).status_code == 422
     malformed = await client.post(
         "/api/events", content="{", headers={"content-type": "application/json"}
     )
     assert malformed.status_code == 422
+
+
+async def test_openapi_exposes_discriminated_event_contract(client: AsyncClient) -> None:
+    document = (await client.get("/openapi.json")).json()
+    schema = document["paths"]["/api/events"]["post"]["requestBody"]["content"][
+        "application/json"
+    ]["schema"]
+
+    assert schema["discriminator"]["propertyName"] == "event_type"
+    assert len(schema["oneOf"]) == 2
+
+
+def test_metrics_period_is_normalized_and_validated() -> None:
+    end = datetime(2026, 1, 2, tzinfo=UTC)
+    start, resolved_end = resolve_metrics_period(None, None, now=end)
+    assert (start, resolved_end) == (end - timedelta(days=1), end)
+
+    offset_start = datetime.fromisoformat("2026-01-01T03:00:00+03:00")
+    start, resolved_end = resolve_metrics_period(offset_start, end)
+    assert start == datetime(2026, 1, 1, tzinfo=UTC)
+    assert resolved_end == end
+
+    with pytest.raises(ValueError, match="earlier"):
+        resolve_metrics_period(end, end)
 
 
 async def test_identifiers_are_trimmed_but_message_text_is_preserved(
@@ -55,7 +89,11 @@ async def test_identifiers_are_trimmed_but_message_text_is_preserved(
     async with session_factory() as session:
         ticket = await session.scalar(select(Ticket))
         assert ticket is not None
-        assert (ticket.external_id, ticket.channel, ticket.direction) == ("t1", "chat", "sales")
+        assert (ticket.source_ticket_id, ticket.channel, ticket.direction) == (
+            "t1",
+            "chat",
+            "sales",
+        )
         assert ticket.message_text == "  meaningful whitespace  "
 
 
@@ -115,7 +153,7 @@ async def test_ticket_total_sort_limit_filter_and_directions(client: AsyncClient
     assert page["total"] == 3 and len(page["items"]) == 1
     filtered = (await client.get("/api/tickets", params={"direction": "alpha"})).json()
     assert filtered["total"] == 2
-    assert [x["external_id"] for x in filtered["items"]] == ["t1", "t2"]
+    assert [x["source_ticket_id"] for x in filtered["items"]] == ["t1", "t2"]
     assert (await client.get("/api/directions")).json() == {"items": ["alpha", "zeta"]}
 
 

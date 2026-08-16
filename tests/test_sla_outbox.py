@@ -9,9 +9,10 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.domain import OutboxStatus
 from app.models import OutboxNotification, SLATransition
+from app.services.faults import FailurePoint
 from app.services.outbox import NotificationMessage, OutboxProcessor
 from app.services.sla import SLAService
-from tests.factories import customer_event
+from tests.factories import customer_event, fail_at
 
 
 class SlowNotificationAdapter:
@@ -123,13 +124,14 @@ async def test_transition_and_outbox_roll_back_atomically(
 ) -> None:
     opened = datetime(2026, 1, 1, tzinfo=UTC)
     await client.post("/api/events", json=customer_event(occurred_at=opened))
-    service = SLAService(
+    failing_service = SLAService(
         session_factory,
         warning_seconds=settings.warning_threshold_seconds,
         overdue_seconds=settings.overdue_threshold_seconds,
+        fault_injector=fail_at(FailurePoint.AFTER_SLA_TRANSITION),
     )
     try:
-        await service.scan(now=opened + timedelta(seconds=61), fail_after_transition=True)
+        await failing_service.scan(now=opened + timedelta(seconds=61))
     except RuntimeError as exc:
         assert "Injected failure" in str(exc)
     else:
@@ -137,6 +139,11 @@ async def test_transition_and_outbox_roll_back_atomically(
     async with session_factory() as session:
         assert await session.scalar(select(func.count(SLATransition.id))) == 0
         assert await session.scalar(select(func.count(OutboxNotification.id))) == 0
+    service = SLAService(
+        session_factory,
+        warning_seconds=settings.warning_threshold_seconds,
+        overdue_seconds=settings.overdue_threshold_seconds,
+    )
     assert await service.scan(now=opened + timedelta(seconds=61)) == 1
     async with session_factory() as session:
         assert await session.scalar(select(func.count(SLATransition.id))) == 1

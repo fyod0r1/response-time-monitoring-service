@@ -35,7 +35,7 @@ class QueryService:
         tickets = list(result)
         items = [
             TicketResponse(
-                external_id=ticket.external_id,
+                source_ticket_id=ticket.source_ticket_id,
                 customer_id=ticket.customer_id,
                 channel=ticket.channel,
                 direction=ticket.direction,

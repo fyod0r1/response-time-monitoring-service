@@ -7,6 +7,13 @@ class EventType(StrEnum):
     EMPLOYEE_RESPONSE = "employee_response"
 
 
+class EventOutcome(StrEnum):
+    CREATED = "created"
+    CLOSED = "closed"
+    ALREADY_CLOSED = "already_closed"
+    DUPLICATE = "duplicate"
+
+
 class SLAStatus(StrEnum):
     NORMAL = "normal"
     WARNING = "warning"

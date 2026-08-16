@@ -48,7 +48,7 @@ export function renderTickets(data, root = document) {
           <span>${escapeHtml(ticket.channel)} · ${escapeHtml(ticket.direction)}</span>
         </div>
         <div class="ticket-copy">
-          <strong>${escapeHtml(ticket.external_id)}</strong>
+          <strong>${escapeHtml(ticket.source_ticket_id)}</strong>
           <p title="${escapeHtml(ticket.text)}">${escapeHtml(ticket.text)}</p>
         </div>
         <div>

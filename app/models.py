@@ -30,7 +30,7 @@ class InboundEvent(Base):
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
     external_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
     event_type: Mapped[str] = mapped_column(String(32), nullable=False)
-    ticket_external_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    source_ticket_id: Mapped[str] = mapped_column(String(128), nullable=False)
     occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False)
     processed_at: Mapped[datetime] = mapped_column(
@@ -41,13 +41,14 @@ class InboundEvent(Base):
 class Ticket(Base):
     __tablename__ = "tickets"
     __table_args__ = (
+        UniqueConstraint("source_ticket_id", name="uq_tickets_source_ticket_id"),
         Index("ix_tickets_open_direction", "closed_at", "direction"),
         Index("ix_tickets_opened_at", "opened_at"),
         Index("ix_tickets_status_closed", "status", "closed_at"),
     )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
-    external_id: Mapped[str] = mapped_column(String(128), nullable=False, unique=True)
+    source_ticket_id: Mapped[str] = mapped_column(String(128), nullable=False)
     customer_id: Mapped[str] = mapped_column(String(128), nullable=False)
     channel: Mapped[str] = mapped_column(String(64), nullable=False)
     direction: Mapped[str] = mapped_column(String(128), nullable=False)

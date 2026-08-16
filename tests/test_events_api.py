@@ -7,9 +7,10 @@ from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import InboundEvent, OutboxNotification, SLATransition, Ticket
-from app.schemas import InboundEventRequest
+from app.schemas import parse_inbound_event
 from app.services.events import EventService
-from tests.factories import customer_event, employee_event
+from app.services.faults import FailurePoint
+from tests.factories import customer_event, employee_event, fail_at
 
 
 async def test_api_create_list_filter_and_close_ticket(client: AsyncClient) -> None:
@@ -23,7 +24,10 @@ async def test_api_create_list_filter_and_close_ticket(client: AsyncClient) -> N
     assert (await client.get("/api/tickets", params={"direction": "sales"})).json()["total"] == 0
     ticket_list = await client.get("/api/tickets", params={"direction": "support"})
     assert ticket_list.status_code == 200
-    assert ticket_list.json()["items"][0]["sla_status"] == "normal"
+    ticket = ticket_list.json()["items"][0]
+    assert ticket["source_ticket_id"] == "ticket-1"
+    assert "external_id" not in ticket
+    assert ticket["sla_status"] == "normal"
 
     close_response = await client.post(
         "/api/events", json=employee_event(occurred_at=opened + timedelta(seconds=15))
@@ -52,12 +56,16 @@ async def test_twenty_parallel_duplicate_events_create_one_ticket(
 async def test_event_and_ticket_creation_are_one_atomic_transaction(
     session_factory: async_sessionmaker[AsyncSession],
 ) -> None:
-    payload = InboundEventRequest.model_validate(customer_event(occurred_at=datetime.now(UTC)))
-    service = EventService(warning_seconds=60, overdue_seconds=180)
+    payload = parse_inbound_event(customer_event(occurred_at=datetime.now(UTC)))
+    failing_service = EventService(
+        warning_seconds=60,
+        overdue_seconds=180,
+        fault_injector=fail_at(FailurePoint.AFTER_EVENT_INSERT),
+    )
 
     async with session_factory() as session:
         try:
-            await service.process(session, payload, fail_after_event_insert=True)
+            await failing_service.process(session, payload)
         except RuntimeError as exc:
             assert "Injected failure" in str(exc)
         else:
@@ -68,6 +76,7 @@ async def test_event_and_ticket_creation_are_one_atomic_transaction(
         assert await session.scalar(select(func.count(Ticket.id))) == 0
 
     async with session_factory() as session:
+        service = EventService(warning_seconds=60, overdue_seconds=180)
         result = await service.process(session, payload)
         assert result.outcome == "created"
     async with session_factory() as session:
@@ -132,15 +141,20 @@ async def test_late_response_transition_and_event_roll_back_then_retry(
 ) -> None:
     opened = datetime(2026, 1, 1, tzinfo=UTC)
     service = EventService(warning_seconds=60, overdue_seconds=180)
-    customer = InboundEventRequest.model_validate(customer_event(occurred_at=opened))
-    response = InboundEventRequest.model_validate(
+    failing_service = EventService(
+        warning_seconds=60,
+        overdue_seconds=180,
+        fault_injector=fail_at(FailurePoint.AFTER_SLA_TRANSITION),
+    )
+    customer = parse_inbound_event(customer_event(occurred_at=opened))
+    response = parse_inbound_event(
         employee_event(occurred_at=opened + timedelta(seconds=200))
     )
     async with session_factory() as session:
         await service.process(session, customer)
     async with session_factory() as session:
         with pytest.raises(RuntimeError, match="Injected failure"):
-            await service.process(session, response, fail_after_sla_transition=True)
+            await failing_service.process(session, response)
 
     async with session_factory() as session:
         assert await session.scalar(select(func.count(InboundEvent.id))) == 1

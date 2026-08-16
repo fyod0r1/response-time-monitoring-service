@@ -1,5 +1,15 @@
 from datetime import datetime
 
+from app.services.faults import FailurePoint, FaultInjector
+
+
+def fail_at(expected: FailurePoint) -> FaultInjector:
+    def inject(actual: FailurePoint) -> None:
+        if actual is expected:
+            raise RuntimeError(f"Injected failure at {actual.value}")
+
+    return inject
+
 
 def customer_event(
     *,

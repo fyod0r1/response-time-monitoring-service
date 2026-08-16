@@ -1,6 +1,7 @@
 from functools import lru_cache
+from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,7 +23,12 @@ class Settings(BaseSettings):
     outbox_max_attempts: int = Field(default=5, gt=0)
     outbox_lock_timeout_seconds: int = Field(default=60, gt=0)
     worker_batch_size: int = Field(default=100, gt=0, le=1000)
-    log_level: str = "INFO"
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def normalize_log_level(cls, value: str) -> str:
+        return value.upper()
 
     @model_validator(mode="after")
     def validate_thresholds(self) -> "Settings":

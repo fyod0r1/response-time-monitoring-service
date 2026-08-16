@@ -7,7 +7,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 from app.config import Settings
 from app.db import Base, create_engine, create_session_factory
 from app.main import create_app
-from tests.postgres_fixtures import pg_client, pg_engine, pg_session_factory, pg_url  # noqa: F401
 
 
 def pytest_addoption(parser: pytest.Parser) -> None:

@@ -15,7 +15,7 @@ function page() {
 }
 
 const ticket = {
-  external_id: "T-1", customer_id: "C-1", channel: "chat", direction: "support",
+  source_ticket_id: "T-1", customer_id: "C-1", channel: "chat", direction: "support",
   text: "hello", waiting_seconds: 61, sla_status: "warning",
 };
 

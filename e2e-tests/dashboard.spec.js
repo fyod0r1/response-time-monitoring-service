@@ -101,7 +101,7 @@ test("twenty concurrent duplicate events leave one open ticket @chromium-only", 
     await request.get(`/api/tickets?direction=${encodeURIComponent(payload.direction)}`)
   ).json();
   expect(tickets.total).toBe(1);
-  expect(tickets.items.map((item) => item.external_id)).toEqual([payload.ticket_id]);
+  expect(tickets.items.map((item) => item.source_ticket_id)).toEqual([payload.ticket_id]);
 });
 
 test("employee response removes the ticket from the dashboard @chromium-only", async ({ page, request }) => {

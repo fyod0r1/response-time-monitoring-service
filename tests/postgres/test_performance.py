@@ -6,7 +6,7 @@ from sqlalchemy import func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.models import Ticket
-from app.schemas import InboundEventRequest
+from app.schemas import parse_inbound_event
 from app.services.events import EventService
 from tests.factories import customer_event
 
@@ -22,7 +22,7 @@ async def test_event_ingestion_smoke_and_open_ticket_query_plan(
     errors = 0
     base = datetime.now(UTC)
     for index in range(250):
-        payload = InboundEventRequest.model_validate(
+        payload = parse_inbound_event(
             customer_event(
                 external_id=f"load-{index}", ticket_id=f"load-ticket-{index}",
                 occurred_at=base + timedelta(microseconds=index),
@@ -53,7 +53,7 @@ async def test_event_ingestion_smoke_and_open_ticket_query_plan(
     assert error_rate <= maximum_errors
     async with pg_session_factory() as session:
         inserted = await session.scalar(
-            select(func.count(Ticket.id)).where(Ticket.external_id.like("load-ticket-%"))
+            select(func.count(Ticket.id)).where(Ticket.source_ticket_id.like("load-ticket-%"))
         )
         await session.execute(text("SET LOCAL enable_seqscan = off"))
         plan = (

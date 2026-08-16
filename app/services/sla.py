@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.domain import SLAStatus, calculate_sla_status, thresholds_crossed, utc_now
 from app.models import OutboxNotification, SLATransition, Ticket
+from app.services.faults import FailurePoint, FaultInjector, ignore_failure
 
 logger = structlog.get_logger()
 
@@ -17,7 +18,7 @@ async def create_threshold_transitions(
     *,
     transitioned_at: datetime,
     detected_on_close: bool,
-    fail_after_transition: bool = False,
+    fault_injector: FaultInjector = ignore_failure,
 ) -> int:
     """Create every missing threshold and its outbox entry while the ticket is locked."""
     current = SLAStatus(ticket.status)
@@ -30,8 +31,7 @@ async def create_threshold_transitions(
         )
         session.add(transition)
         await session.flush()
-        if fail_after_transition:
-            raise RuntimeError("Injected failure after SLA transition")
+        fault_injector(FailurePoint.AFTER_SLA_TRANSITION)
         session.add(
             OutboxNotification(
                 ticket_id=ticket.id,
@@ -39,7 +39,7 @@ async def create_threshold_transitions(
                 threshold=threshold.value,
                 destination=ticket.direction,
                 payload={
-                    "ticket_id": ticket.external_id,
+                    "ticket_id": ticket.source_ticket_id,
                     "threshold": threshold.value,
                     "direction": ticket.direction,
                     "customer_id": ticket.customer_id,
@@ -63,17 +63,18 @@ class SLAService:
         warning_seconds: int,
         overdue_seconds: int,
         batch_size: int = 100,
+        fault_injector: FaultInjector = ignore_failure,
     ) -> None:
         self.session_factory = session_factory
         self.warning_seconds = warning_seconds
         self.overdue_seconds = overdue_seconds
         self.batch_size = batch_size
+        self.fault_injector = fault_injector
 
     async def scan(
         self,
         *,
         now: datetime | None = None,
-        fail_after_transition: bool = False,
     ) -> int:
         checked_at = now or utc_now()
         warning_cutoff = checked_at - timedelta(seconds=self.warning_seconds)
@@ -106,7 +107,7 @@ class SLAService:
                     target,
                     transitioned_at=checked_at,
                     detected_on_close=False,
-                    fail_after_transition=fail_after_transition,
+                    fault_injector=self.fault_injector,
                 )
 
         if transitioned:
