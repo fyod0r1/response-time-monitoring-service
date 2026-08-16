@@ -1,11 +1,14 @@
 from datetime import UTC, datetime, timedelta
 
+import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import Settings
 from app.services.sla import SLAService
 from tests.factories import customer_event, employee_event
+
+pytestmark = pytest.mark.postgres
 
 
 async def test_metrics_are_defined_for_empty_dataset(client: AsyncClient) -> None:

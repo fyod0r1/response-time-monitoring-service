@@ -154,9 +154,11 @@ npm install
 Команды контуров:
 
 ```bash
-pytest -m "not postgres and not performance"  # 51 быстрый backend-тест, branch gate 92%
-pytest -m postgres --cov-fail-under=0         # Testcontainers PostgreSQL + migrations/concurrency
-pytest -m performance --cov-fail-under=0      # ingestion/query-plan smoke, нулевая error rate
+pytest -m "not postgres and not performance" --no-cov  # DB-less unit tests, Docker не нужен
+pytest -m "postgres and not performance" --cov-fail-under=0  # isolated PostgreSQL integration
+pytest -m "not performance"                  # полный backend с branch gate 92%
+pytest -m performance --cov-fail-under=0      # PostgreSQL ingestion/query-plan smoke
+python scripts/run_load_test.py --compare-baseline  # isolated HTTP load regression
 npm run test:unit                             # Vitest/jsdom с coverage gates
 npm run test:e2e                              # Compose + Playwright + Axe, всегда down --volumes
 python scripts/run_all_tests.py               # все контуры последовательно
@@ -165,6 +167,18 @@ mypy app
 ```
 
 Перед первым E2E-прогоном установите браузеры: `npx playwright install chromium firefox webkit`.
+
+Все DB-тесты используют только PostgreSQL. Integration suite создаёт PostgreSQL 17 через
+Testcontainers, применяет Alembic и очищает состояние между тестами. E2E и load suite запускаются
+в отдельных Compose projects с новыми volumes и удаляют их в `finally`. Внешний `DATABASE_URL`
+для этих контуров не используется, поэтому они не могут записать данные в постоянную dev-базу.
+
+Load regression наполняет отдельную БД 50 000 строками, проверяет готовность по фактическим count,
+затем выполняет warm-up и три HTTP-замера по 60 секунд с 20 конкурентными клиентами. Результаты
+сохраняются в `test-results/load/`. Сравнение p95 и throughput применяется только при совпадающем
+fingerprint Docker-хоста; эталон принимается явной командой
+`python scripts/run_load_test.py --accept-baseline`. Это поиск регрессий на стабильном dev/CI-host,
+а не оценка production capacity.
 
 ### Переменные окружения
 
@@ -187,9 +201,12 @@ mypy app
 
 Последний локальный результат (2026-08-16):
 
-- backend fast: 51 passed, 96.92% combined line/branch coverage при работающем пороге 92%;
-- PostgreSQL 17: 9 passed — concurrency, atomic recovery, slow adapter, migrations и schema inspection;
+- DB-less backend: 18 passed;
+- PostgreSQL 17 integration: 45 passed — API/component, concurrency, atomic recovery, outbox,
+  migrations и schema inspection;
+- combined backend: 63 passed, 97.56% line/branch coverage при gate 92%;
 - performance: 250 успешных inserts и индексный `EXPLAIN`, без hardware-dependent throughput-порога;
+- isolated load harness smoke: seed/readiness, HTTP/k6 summary, DB invariants и cleanup подтверждены;
 - frontend: 8 passed; 98.43% statements/lines, 100% functions, 86.48% branches;
 - E2E: 10 passed в Chromium/Firefox/WebKit, включая business API flows, Axe, mobile overflow, XSS, recovery и настоящий polling;
 - Ruff и mypy: passed.
@@ -201,4 +218,5 @@ mypy app
 - Доставка at-least-once требует, чтобы внешний messenger принимал `outbox_id` как idempotency key.
 - Медиана считается в приложении; для больших периодов разумнее `percentile_cont` или аналитическое хранилище.
 - Авторизация и tenant isolation не входят в исходный scope.
-- Performance suite по умолчанию информационная: абсолютные пороги зависят от машины.
+- Абсолютные результаты load test с dev-машины не переносятся на production; regression verdict
+  возможен только для одинакового fingerprint, а capacity требует prod-like staging.

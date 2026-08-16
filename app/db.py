@@ -1,4 +1,3 @@
-from sqlalchemy import event
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -13,17 +12,7 @@ class Base(DeclarativeBase):
 
 
 def create_engine(database_url: str, *, echo: bool = False) -> AsyncEngine:
-    engine = create_async_engine(database_url, echo=echo, pool_pre_ping=True)
-    if database_url.startswith("sqlite"):
-
-        @event.listens_for(engine.sync_engine, "connect")
-        def enable_sqlite_constraints(dbapi_connection: object, _: object) -> None:
-            cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
-            cursor.execute("PRAGMA foreign_keys=ON")
-            cursor.execute("PRAGMA journal_mode=WAL")
-            cursor.close()
-
-    return engine
+    return create_async_engine(database_url, echo=echo, pool_pre_ping=True)
 
 
 def create_session_factory(engine: AsyncEngine) -> async_sessionmaker[AsyncSession]:

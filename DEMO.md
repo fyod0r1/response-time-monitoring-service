@@ -6,7 +6,7 @@
 python scripts/run_all_tests.py
 ```
 
-Скрипт запускает быстрые backend-тесты, PostgreSQL/Testcontainers, performance smoke, Vitest и Playwright. E2E использует уникальное имя Compose project и выполняет `docker compose down --volumes --remove-orphans` в `finally`, включая неуспешный прогон.
+Скрипт запускает DB-less и PostgreSQL/Testcontainers backend-тесты, performance smoke, Vitest и Playwright. Integration, E2E и load-контуры создают отдельные PostgreSQL instances/volumes и не используют dev-базу. E2E выполняет `docker compose down --volumes --remove-orphans` в `finally`, включая неуспешный прогон.
 
 Ключевые требования можно воспроизвести отдельно:
 
@@ -15,6 +15,16 @@ pytest tests/postgres/test_postgres.py -m postgres --cov-fail-under=0 -k "twenty
 pytest tests/test_sla_outbox.py --cov-fail-under=0 -k "repeated_sla or transition_and_outbox"
 pytest tests/test_metrics.py --cov-fail-under=0
 ```
+
+Нагрузочный regression-контур запускается отдельно:
+
+```bash
+python scripts/run_load_test.py --compare-baseline
+```
+
+Он создаёт уникальный Compose project, применяет migrations, наполняет БД до проверенных 50 000
+events/tickets, запускает k6 и всегда удаляет volume. Абсолютные цифры dev-host не описывают
+production capacity; baseline сравнивается только на совпадающем fingerprint.
 
 PostgreSQL-сценарий `late_response_rolls_back_on_failure_and_recovers_on_redelivery` проверяет rollback и повторную доставку. `late_response_and_sla_scan_are_serialized_without_missing_thresholds` проверяет гонку закрытия со scan, а быстрый API-тест подтверждает `detected_on_close: true` в обеих outbox-записях.
 
@@ -66,4 +76,4 @@ docker compose down --volumes
 
 ## Последнее подтверждение
 
-На 2026-08-16 локально прошли 51 fast backend, 9 PostgreSQL, 1 performance, 8 Vitest и 10 Playwright тестов. Backend coverage — 96.92%, frontend — 98.43% statements/lines и 86.48% branches. Browser matrix: Chromium, Firefox, WebKit; business API, recovery, XSS и polling сценарии выполняются в Chromium.
+На 2026-08-16 локально прошли 18 DB-less и 45 PostgreSQL integration-тестов, вместе 63 теста с 97.56% coverage; также прошли performance smoke, 8 Vitest и 10 Playwright тестов. Короткий isolated load smoke подтвердил seed/readiness, k6 summary, DB invariants и cleanup.

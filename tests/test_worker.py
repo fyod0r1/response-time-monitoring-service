@@ -83,7 +83,8 @@ async def test_run_worker_constructs_services_and_disposes_engine(monkeypatch) -
         return None
 
     monkeypatch.setattr(worker, "get_settings", lambda: SimpleNamespace(
-        log_level="INFO", database_url="sqlite://", warning_threshold_seconds=60,
+        log_level="INFO", database_url="postgresql+asyncpg://test:test@db/test",
+        warning_threshold_seconds=60,
         overdue_threshold_seconds=180, worker_batch_size=2, outbox_max_attempts=3,
         outbox_retry_base_seconds=1, outbox_lock_timeout_seconds=10,
         sla_scan_interval_seconds=1, outbox_poll_interval_seconds=1,

@@ -1,0 +1,4 @@
+{
+  "status": "not-established",
+  "message": "Run python scripts/run_load_test.py --accept-baseline on the stable load host."
+}

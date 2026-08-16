@@ -10,7 +10,7 @@ from app.schemas import parse_inbound_event
 from app.services.events import EventService
 from tests.factories import customer_event
 
-pytestmark = pytest.mark.performance
+pytestmark = [pytest.mark.postgres, pytest.mark.performance]
 
 
 async def test_event_ingestion_smoke_and_open_ticket_query_plan(

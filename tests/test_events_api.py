@@ -12,6 +12,8 @@ from app.services.events import EventService
 from app.services.faults import FailurePoint
 from tests.factories import customer_event, employee_event, fail_at
 
+pytestmark = pytest.mark.postgres
+
 
 async def test_api_create_list_filter_and_close_ticket(client: AsyncClient) -> None:
     opened = datetime.now(UTC)

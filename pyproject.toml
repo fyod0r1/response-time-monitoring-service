@@ -21,7 +21,6 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "aiosqlite>=0.20,<1",
   "httpx>=0.28,<1",
   "hypothesis>=6.130,<7",
   "mypy>=1.14,<2",
@@ -40,7 +39,7 @@ addopts = "-ra --strict-markers --cov=app --cov-branch --cov-report=term-missing
 asyncio_mode = "auto"
 testpaths = ["tests"]
 markers = [
-  "postgres: requires a running PostgreSQL database",
+  "postgres: uses an isolated Testcontainers PostgreSQL database",
   "performance: informational performance and query-plan checks",
 ]
 
