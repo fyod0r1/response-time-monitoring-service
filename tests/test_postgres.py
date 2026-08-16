@@ -49,6 +49,25 @@ async def test_twenty_identical_events_are_idempotent_on_postgres(
         assert await session.scalar(select(func.count(Ticket.id))) == 1
 
 
+async def test_event_and_ticket_roll_back_and_recover_on_postgres(
+    pg_session_factory: async_sessionmaker[AsyncSession],
+) -> None:
+    payload = InboundEventRequest.model_validate(customer_event(occurred_at=datetime.now(UTC)))
+    service = EventService(warning_seconds=60, overdue_seconds=180)
+    async with pg_session_factory() as session:
+        with pytest.raises(RuntimeError, match="Injected failure"):
+            await service.process(session, payload, fail_after_event_insert=True)
+    async with pg_session_factory() as session:
+        assert await session.scalar(select(func.count(InboundEvent.id))) == 0
+        assert await session.scalar(select(func.count(Ticket.id))) == 0
+
+    async with pg_session_factory() as session:
+        assert (await service.process(session, payload)).outcome == "created"
+    async with pg_session_factory() as session:
+        assert await session.scalar(select(func.count(InboundEvent.id))) == 1
+        assert await session.scalar(select(func.count(Ticket.id))) == 1
+
+
 async def test_competing_ticket_creations_and_responses_are_serialized(
     pg_session_factory: async_sessionmaker[AsyncSession],
 ) -> None:

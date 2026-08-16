@@ -113,3 +113,71 @@ async def test_metrics_counts_and_median_on_fixed_dataset(
         },
     )
     assert even_response.json()["median_first_response_seconds"] == 70.0
+
+
+async def test_metrics_use_inclusive_from_and_exclusive_to_boundaries(
+    client: AsyncClient,
+    session_factory: async_sessionmaker[AsyncSession],
+    settings: Settings,
+) -> None:
+    start = datetime(2026, 2, 1, tzinfo=UTC)
+    end = start + timedelta(seconds=300)
+
+    events = [
+        customer_event(external_id="created-from", ticket_id="created-from", occurred_at=start),
+        customer_event(external_id="created-to", ticket_id="created-to", occurred_at=end),
+        customer_event(
+            external_id="answered-from-customer",
+            ticket_id="answered-from",
+            occurred_at=start - timedelta(seconds=10),
+        ),
+        employee_event(
+            external_id="answered-from-response", ticket_id="answered-from", occurred_at=start
+        ),
+        customer_event(
+            external_id="answered-to-customer",
+            ticket_id="answered-to",
+            occurred_at=end - timedelta(seconds=10),
+        ),
+        employee_event(
+            external_id="answered-to-response", ticket_id="answered-to", occurred_at=end
+        ),
+        customer_event(
+            external_id="overdue-from",
+            ticket_id="overdue-from",
+            occurred_at=start - timedelta(seconds=200),
+        ),
+    ]
+    for event in events:
+        assert (await client.post("/api/events", json=event)).status_code == 202
+
+    sla = SLAService(
+        session_factory,
+        warning_seconds=settings.warning_threshold_seconds,
+        overdue_seconds=settings.overdue_threshold_seconds,
+    )
+    await sla.scan(now=start)
+    assert (
+        await client.post(
+            "/api/events",
+            json=customer_event(
+                external_id="overdue-to",
+                ticket_id="overdue-to",
+                occurred_at=end - timedelta(seconds=200),
+            ),
+        )
+    ).status_code == 202
+    await sla.scan(now=end)
+
+    response = await client.get(
+        "/api/metrics", params={"from": start.isoformat(), "to": end.isoformat()}
+    )
+    assert response.status_code == 200
+    assert response.json() == {
+        "period_from": "2026-02-01T00:00:00Z",
+        "period_to": "2026-02-01T00:05:00Z",
+        "created": 3,
+        "answered": 1,
+        "overdue": 1,
+        "median_first_response_seconds": 10.0,
+    }

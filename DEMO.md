@@ -42,4 +42,4 @@ docker compose down --volumes
 
 ## Последнее подтверждение
 
-На 2026-08-16 локально прошли 43 fast backend, 8 PostgreSQL, 1 performance, 8 Vitest и 10 Playwright тестов. Backend coverage — 96.29%, frontend — 98.43% statements/lines и 86.48% branches. Browser matrix: Chromium, Firefox, WebKit; business API, recovery, XSS и polling сценарии выполняются в Chromium.
+На 2026-08-16 локально прошли 44 fast backend, 9 PostgreSQL, 1 performance, 8 Vitest и 10 Playwright тестов. Backend coverage — 96.29%, frontend — 98.43% statements/lines и 86.48% branches. Browser matrix: Chromium, Firefox, WebKit; business API, recovery, XSS и polling сценарии выполняются в Chromium.

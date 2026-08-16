@@ -1,5 +1,7 @@
 # Response Time Monitoring Service
 
+Репозиторий: <https://github.com/fyod0r1/response-time-monitoring-service>
+
 Сервис принимает события CRM/чата, показывает очередь открытых обращений и SLA, считает метрики и формирует уведомления через transactional outbox. API и worker запускаются отдельно, данные хранятся в PostgreSQL, схема управляется Alembic.
 
 ## Быстрый запуск
@@ -23,6 +25,10 @@ docker compose down --volumes
 | `GET /api/directions` | Отсортированные уникальные направления открытых обращений |
 | `GET /api/metrics?from=...&to=...` | Метрики за полуоткрытый UTC-период `[from, to)` |
 | `GET /health` | Проверка приложения и реальный запрос к БД |
+
+Для метрик полуинтервал `[from, to)` применяется к разным моментам жизненного цикла:
+`created` считается по `tickets.opened_at`, `answered` и медиана — по `tickets.closed_at`,
+а `overdue` — по `sla_transitions.transitioned_at`.
 
 Пример клиентского сообщения:
 
@@ -52,6 +58,18 @@ docker compose down --volumes
 ```
 
 Идентичный повтор `external_id` возвращает `202` с `duplicate: true`. Тот же `external_id` с другим payload или `ticket_id` возвращает `409`, как и ответ с `occurred_at < ticket.opened_at`; транзакция при конфликте откатывается. Первый корректный ответ закрывает ticket, последующие ответы не меняют `first_response_seconds`.
+
+Основные ответы `POST /api/events`:
+
+| Код | Значение |
+| ---: | --- |
+| `202` | Событие принято; `outcome` равен `created`, `closed`, `already_closed` или `duplicate` |
+| `404` | `employee_response` ссылается на ещё не созданное обращение |
+| `409` | Внешний ID уже связан с другим payload/ticket либо ответ предшествует открытию |
+| `422` | JSON или обязательные поля не прошли валидацию FastAPI/Pydantic |
+
+Доменные ошибки имеют тело `{"detail": "..."}`. Validation error использует стандартное
+тело FastAPI с массивом `detail`, содержащим расположение и причину ошибки.
 
 Идентификаторы, `channel` и `direction` очищаются от внешних пробелов и не могут состоять только из пробелов. Текст сообщения сохраняется без изменения. Timestamp без timezone трактуется как UTC, timestamp с offset нормализуется в UTC.
 
@@ -88,10 +106,29 @@ mypy app
 
 Перед первым E2E-прогоном установите браузеры: `npx playwright install chromium firefox webkit`.
 
+### Переменные окружения
+
+| Переменная | По умолчанию | Назначение |
+| --- | ---: | --- |
+| `DATABASE_URL` | PostgreSQL `app@app` | Async SQLAlchemy URL |
+| `WARNING_THRESHOLD_SECONDS` | `60` | Строгая граница warning |
+| `OVERDUE_THRESHOLD_SECONDS` | `180` | Строгая граница overdue |
+| `SLA_SCAN_INTERVAL_SECONDS` | `2` | Период SLA-scan |
+| `OUTBOX_POLL_INTERVAL_SECONDS` | `0.5` | Пауза пустого outbox poll |
+| `OUTBOX_RETRY_BASE_SECONDS` | `1` | База экспоненциального backoff |
+| `OUTBOX_MAX_ATTEMPTS` | `5` | Число попыток до `dead` |
+| `OUTBOX_LOCK_TIMEOUT_SECONDS` | `60` | Время восстановления stale claim |
+| `WORKER_BATCH_SIZE` | `100` | Максимальный batch scan/claim |
+| `LOG_LEVEL` | `INFO` | Уровень структурированных логов |
+
+Полный копируемый пример находится в `.env.example`. Внутри scope тестового задания
+незавершённых обязательных частей нет; известные эксплуатационные ограничения перечислены
+ниже, а последовательность production-развития описана в `PRODUCTION.md`.
+
 Последний локальный результат (2026-08-16):
 
-- backend fast: 43 passed, 96.29% combined line/branch coverage при работающем пороге 92%;
-- PostgreSQL 17: 8 passed — concurrency, late-response recovery, slow adapter, migrations и schema inspection;
+- backend fast: 44 passed, 96.29% combined line/branch coverage при работающем пороге 92%;
+- PostgreSQL 17: 9 passed — concurrency, atomic recovery, slow adapter, migrations и schema inspection;
 - performance: 250 успешных inserts и индексный `EXPLAIN`, без hardware-dependent throughput-порога;
 - frontend: 8 passed; 98.43% statements/lines, 100% functions, 86.48% branches;
 - E2E: 10 passed в Chromium/Firefox/WebKit, включая business API flows, Axe, mobile overflow, XSS, recovery и настоящий polling;

@@ -8,6 +8,7 @@ from app.api.dependencies import SessionDependency
 from app.domain import ensure_utc, utc_now
 from app.schemas import (
     DirectionListResponse,
+    ErrorResponse,
     EventAcceptedResponse,
     HealthResponse,
     InboundEventRequest,
@@ -32,6 +33,11 @@ def _query_service(request: Request) -> QueryService:
     "/api/events",
     response_model=EventAcceptedResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    responses={
+        404: {"model": ErrorResponse, "description": "Referenced ticket does not exist"},
+        409: {"model": ErrorResponse, "description": "Event or ticket conflicts with stored data"},
+        422: {"description": "Request validation error"},
+    },
 )
 async def receive_event(
     request: Request,
