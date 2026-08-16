@@ -4,6 +4,18 @@
 
 Сервис принимает события CRM/чата, показывает очередь открытых обращений и SLA, считает метрики и формирует уведомления через transactional outbox. API и worker запускаются отдельно, данные хранятся в PostgreSQL, схема управляется Alembic.
 
+В рамках выбранного контракта одно обращение — это один цикл ожидания первого ответа.
+Внешний `ticket_id` сохраняется как `source_ticket_id`, а внутренний UUID используется только
+для связей внутри базы. После первого ответа обращение закрывается навсегда; новое сообщение
+клиента создаёт новое обращение и должно получить новый `ticket_id` в системе-источнике.
+
+Подробная документация:
+
+- [Архитектура и границы компонентов](docs/architecture.md);
+- [Доменная модель, идентификаторы и жизненные циклы](docs/domain-model.md);
+- [Транзакции, конкурентность и доставка уведомлений](docs/reliability.md);
+- [Индекс документации](docs/README.md).
+
 ## Быстрый запуск
 
 ```bash
@@ -16,7 +28,35 @@ docker compose up --build
 docker compose down --volumes
 ```
 
+### Демонстрационные данные и живая симуляция
+
+Одноразовое начальное наполнение создаёт открытые обращения в состояниях normal, warning и
+overdue, три закрытых обращения со временем первого ответа 15, 75 и 220 секунд, а также
+проверяет конкурентную доставку 20 одинаковых событий:
+
+```bash
+python scripts/demo.py
+```
+
+Для продолжительной демонстрации передайте интервал между новыми обращениями. Скрипт сначала
+создаст начальный набор, затем будет раз в пять секунд добавлять обращение и закрывать часть
+ранее созданных обращений. Остановка — `Ctrl+C`:
+
+```bash
+python scripts/demo.py --interval 5
+```
+
+По умолчанию ответ в итоге получают 75% новых обращений; задержка выбирается из 15, 45, 90 и
+210 секунд, чтобы очередь естественно проходила через разные SLA-состояния. Долю можно изменить
+через `--answer-rate 0.9`, а повторный запуск без начального набора выполнить через
+`--interval 5 --skip-initial`. Для ограниченного прогона есть `--max-ticks 10`. Все параметры
+доступны по `python scripts/demo.py --help`.
+
 ## API и гарантии
+
+На границе API используются имена источника: `external_id` идентифицирует событие, а
+`ticket_id` — обращение. В read API обращение возвращается с `source_ticket_id`, чтобы его не
+путать с внутренним `tickets.id`, который внешнему клиенту не показывается.
 
 | Метод | Назначение |
 | --- | --- |
@@ -57,7 +97,27 @@ docker compose down --volumes
 }
 ```
 
+`occurred_at` обязателен для обоих типов события и всегда задаётся источником. Сервис не
+подменяет event time временем приёма: это сохраняет однозначный контракт, воспроизводимый
+расчёт SLA и стабильный payload при повторной доставке. OpenAPI описывает клиентское сообщение
+и ответ сотрудника как два отдельных варианта, выбранных по `event_type`.
+
 Идентичный повтор `external_id` возвращает `202` с `duplicate: true`. Тот же `external_id` с другим payload или `ticket_id` возвращает `409`, как и ответ с `occurred_at < ticket.opened_at`; транзакция при конфликте откатывается. Первый корректный ответ закрывает ticket, последующие ответы не меняют `first_response_seconds`.
+
+Фрагмент элемента `GET /api/tickets`:
+
+```json
+{
+  "source_ticket_id": "ticket-501",
+  "customer_id": "customer-42",
+  "channel": "crm-chat",
+  "direction": "support",
+  "text": "Подскажите статус заказа",
+  "opened_at": "2026-08-16T09:00:00Z",
+  "waiting_seconds": 75,
+  "sla_status": "warning"
+}
+```
 
 Основные ответы `POST /api/events`:
 
@@ -94,7 +154,7 @@ npm install
 Команды контуров:
 
 ```bash
-pytest -m "not postgres and not performance"  # 40 быстрых backend-тестов, branch gate 92%
+pytest -m "not postgres and not performance"  # 51 быстрый backend-тест, branch gate 92%
 pytest -m postgres --cov-fail-under=0         # Testcontainers PostgreSQL + migrations/concurrency
 pytest -m performance --cov-fail-under=0      # ingestion/query-plan smoke, нулевая error rate
 npm run test:unit                             # Vitest/jsdom с coverage gates
@@ -127,7 +187,7 @@ mypy app
 
 Последний локальный результат (2026-08-16):
 
-- backend fast: 44 passed, 96.29% combined line/branch coverage при работающем пороге 92%;
+- backend fast: 51 passed, 96.92% combined line/branch coverage при работающем пороге 92%;
 - PostgreSQL 17: 9 passed — concurrency, atomic recovery, slow adapter, migrations и schema inspection;
 - performance: 250 успешных inserts и индексный `EXPLAIN`, без hardware-dependent throughput-порога;
 - frontend: 8 passed; 98.43% statements/lines, 100% functions, 86.48% branches;
@@ -136,7 +196,8 @@ mypy app
 
 ## Ограничения
 
-- Модель хранит одно клиентское сообщение и только время первого ответа, а не полную переписку.
+- Модель хранит один цикл ожидания первого ответа, а не полную переписку. Повторное сообщение
+  после закрытия должно прийти с новым `ticket_id`; переоткрытие внешнего тикета не моделируется.
 - Доставка at-least-once требует, чтобы внешний messenger принимал `outbox_id` как idempotency key.
 - Медиана считается в приложении; для больших периодов разумнее `percentile_cont` или аналитическое хранилище.
 - Авторизация и tenant isolation не входят в исходный scope.
